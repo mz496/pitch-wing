@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="pillowfort:mobile-ready" content="any">
+  <title>Pitch Wing</title>
+  <style>
+    @font-face {
+      font-family: 'Lilita One';
+      src: url('assets/fonts/LilitaOne-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    @font-face {
+      font-family: 'Varela Round';
+      src: url('assets/fonts/VarelaRound-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #6BC5F8;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      color: #0C4A6E;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100vw;
+      height: 100dvh;
+      touch-action: none;
+    }
+
+    .overlay-layer {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .card {
+      position: relative;
+      pointer-events: auto;
+      width: min(440px, 94vw);
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(8px);
+      border: 3px solid #0369A1;
+      border-radius: 24px;
+      padding: 22px 22px 20px;
+      box-shadow: 0 14px 32px rgba(12, 74, 110, 0.22);
+      text-align: center;
+    }
+
+    .icon-settings-btn {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      border: 2px solid #BAE6FD;
+      background: #F0F9FF;
+      color: #0369A1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.08s ease, background-color 0.12s ease;
+    }
+
+    .icon-settings-btn:active {
+      transform: scale(0.95);
+    }
+
+    .settings-title {
+      font-family: 'Lilita One', system-ui, sans-serif;
+      font-size: 32px;
+      margin: 0 0 14px;
+      color: #0C4A6E;
+    }
+
+    .settings-section-label {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #0369A1;
+      text-align: left;
+      margin: 14px 0 8px;
+      padding-top: 12px;
+      border-top: 2px dashed #BAE6FD;
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      border-radius: 14px;
+      border: 2px solid #BAE6FD;
+      background: #F0F9FF;
+      text-align: left;
+    }
+
+    .setting-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .setting-label {
+      font-size: 15px;
+      font-weight: 700;
+      color: #0C4A6E;
+    }
+
+    .setting-desc {
+      font-size: 12px;
+      color: #0369A1;
+      line-height: 1.3;
+    }
+
+    .toggle-pill {
+      min-width: 66px;
+      min-height: 40px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 2px solid #94A3B8;
+      background: #E2E8F0;
+      color: #334155;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+
+    .toggle-pill[aria-pressed="true"] {
+      background: #00C8E8;
+      border-color: #006B85;
+      color: #FFFFFF;
+    }
+
+    .hud-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .game-title {
+      font-family: 'Lilita One', system-ui, sans-serif;
+      font-size: clamp(36px, 8vw, 52px);
+      line-height: 1.02;
+      margin: 0 0 6px;
+      color: #EF233C;
+      letter-spacing: 0.02em;
+      text-shadow: 0 3px 0 #7F1D1D;
+    }
+
+    .subtitle {
+      margin: 0 0 14px;
+      font-size: 15px;
+      color: #0C4A6E;
+      line-height: 1.35;
+    }
+
+    .best-pill {
+      display: inline-block;
+      margin: 0 0 12px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: #E0F2FE;
+      border: 1.5px solid #38BDF8;
+      font-size: 14px;
+      font-weight: 700;
+      color: #0369A1;
+    }
+
+    .section-label {
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #0369A1;
+      margin: 0 0 10px;
+    }
+
+    .octave-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .octave-pill {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 52px;
+      padding: 8px 6px;
+      border-radius: 14px;
+      border: 2px solid #BAE6FD;
+      background: #F0F9FF;
+      color: #0C4A6E;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      cursor: pointer;
+      transition: transform 0.1s ease, background-color 0.12s ease, border-color 0.12s ease;
+    }
+
+    .octave-pill:active {
+      transform: scale(0.96);
+    }
+
+    .octave-pill.selected {
+      background: #00C8E8;
+      border-color: #006B85;
+      color: #FFFFFF;
+      box-shadow: 0 4px 10px rgba(0, 150, 184, 0.3);
+    }
+
+    .octave-notes {
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.15;
+    }
+
+    .octave-hint {
+      font-size: 11px;
+      opacity: 0.85;
+      margin-top: 2px;
+    }
+
+    .primary-btn {
+      width: 100%;
+      min-height: 52px;
+      padding: 12px 24px;
+      border-radius: 16px;
+      border: 3px solid #991B1B;
+      background: #EF233C;
+      color: #FFFFFF;
+      font-family: 'Lilita One', system-ui, sans-serif;
+      font-size: 24px;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      box-shadow: 0 5px 0 #991B1B;
+      transition: transform 0.08s ease, box-shadow 0.08s ease;
+    }
+
+    .primary-btn:active:not(:disabled) {
+      transform: translateY(3px);
+      box-shadow: 0 2px 0 #991B1B;
+    }
+
+    .primary-btn:disabled {
+      background: #94A3B8;
+      border-color: #64748B;
+      color: #F1F5F9;
+      box-shadow: 0 4px 0 #64748B;
+      cursor: not-allowed;
+      opacity: 0.78;
+    }
+
+    .secondary-btn {
+      width: 100%;
+      min-height: 46px;
+      padding: 10px 18px;
+      border-radius: 14px;
+      border: 2px solid #0369A1;
+      background: #E0F2FE;
+      color: #0C4A6E;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .secondary-btn:active {
+      transform: scale(0.97);
+    }
+
+    .gameover-title {
+      font-family: 'Lilita One', system-ui, sans-serif;
+      font-size: 38px;
+      margin: 0 0 12px;
+      color: #0C4A6E;
+    }
+
+    .score-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .stat-box {
+      background: #F0F9FF;
+      border: 2px solid #BAE6FD;
+      border-radius: 14px;
+      padding: 10px 8px;
+    }
+
+    .stat-label {
+      display: block;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #0369A1;
+      margin-bottom: 2px;
+    }
+
+    .stat-value {
+      font-family: 'Lilita One', system-ui, sans-serif;
+      font-size: 32px;
+      color: #0C4A6E;
+    }
+
+    .gameover-meta {
+      font-size: 14px;
+      color: #0369A1;
+      margin: 0 0 14px;
+    }
+
+    .btn-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Minimal HUD bottom-left bar so top-left host Play menu and top-right score stay 100% clear */
+    #hud-bar {
+      position: fixed;
+      left: max(60px, calc(12px + env(safe-area-inset-left)));
+      bottom: max(12px, env(safe-area-inset-bottom));
+      right: max(12px, env(safe-area-inset-right));
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+      z-index: 8;
+    }
+
+    .hud-pill {
+      pointer-events: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.88);
+      border: 2px solid #0369A1;
+      color: #0C4A6E;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 3px 8px rgba(12, 74, 110, 0.14);
+    }
+
+    .hud-pill[data-tone="active"] {
+      border-color: #16A34A;
+      color: #14532D;
+    }
+
+    .hud-pill[data-tone="warn"] {
+      border-color: #D97706;
+      color: #92400E;
+    }
+
+    .hud-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #94A3B8;
+      flex-shrink: 0;
+    }
+
+    .hud-pill[data-tone="active"] .hud-dot {
+      background: #22C55E;
+    }
+
+    .hud-pill[data-tone="warn"] .hud-dot {
+      background: #F59E0B;
+    }
+
+    .hud-btn {
+      pointer-events: auto;
+      min-height: 36px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 2px solid #0369A1;
+      background: rgba(255, 255, 255, 0.9);
+      color: #0C4A6E;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .mic-retry-btn {
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1.5px solid #D97706;
+      background: #FEF3C7;
+      color: #92400E;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .mic-status-btn {
+      width: 100%;
+      min-height: 44px;
+      margin-bottom: 12px;
+      padding: 8px 14px;
+      border-radius: 14px;
+      border: 2px solid #0369A1;
+      background: #F0F9FF;
+      color: #0C4A6E;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
+    }
+
+    .mic-status-btn:active {
+      transform: scale(0.98);
+    }
+
+    .mic-status-btn[data-tone="active"] {
+      background: #DCFCE7;
+      border-color: #16A34A;
+      color: #14532D;
+    }
+
+    .mic-status-btn[data-tone="pending"] {
+      background: #E0F2FE;
+      border-color: #0284C7;
+      color: #075985;
+    }
+
+    .mic-status-btn[data-tone="warn"] {
+      background: #FEF3C7;
+      border-color: #D97706;
+      color: #92400E;
+    }
+
+    .mic-status-btn .hud-dot {
+      width: 10px;
+      height: 10px;
+    }
+
+    .mic-status-btn[data-tone="active"] .hud-dot {
+      background: #22C55E;
+    }
+
+    .mic-status-btn[data-tone="pending"] .hud-dot {
+      background: #0EA5E9;
+    }
+
+    .mic-status-btn[data-tone="warn"] .hud-dot {
+      background: #F59E0B;
+    }
+
+    .mic-help-box {
+      margin: -4px 0 12px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 2px solid #F59E0B;
+      background: #FFFBEB;
+      text-align: left;
+    }
+
+    .mic-help-text {
+      margin: 0 0 8px;
+      font-size: 12.5px;
+      line-height: 1.38;
+      color: #78350F;
+    }
+
+    .mic-help-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .mic-help-btn {
+      min-height: 36px;
+      padding: 6px 12px;
+      border-radius: 10px;
+      border: 2px solid #006B85;
+      background: #00C8E8;
+      color: #FFFFFF;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .mic-help-btn:active {
+      transform: scale(0.97);
+    }
+
+    .mic-help-link {
+      min-height: 36px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1.5px solid #D97706;
+      background: #FEF3C7;
+      color: #92400E;
+      font-family: 'Varela Round', system-ui, sans-serif;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .mic-help-link:active {
+      transform: scale(0.97);
+    }
+
+    .hud-pill[data-tone="pending"] {
+      border-color: #0284C7;
+      color: #075985;
+    }
+
+    .hud-pill[data-tone="pending"] .hud-dot {
+      background: #0EA5E9;
+    }
+
+    button.hud-pill {
+      font-family: 'Varela Round', system-ui, sans-serif;
+      cursor: pointer;
+    }
+
+    /* Compact landscape phone layout (e.g., 844x390) */
+    @media (max-height: 480px) {
+      .card {
+        width: min(560px, 94vw);
+        padding: 10px 16px 12px;
+        border-radius: 18px;
+      }
+
+      .game-title {
+        font-size: 30px;
+        margin-bottom: 2px;
+      }
+
+      .subtitle {
+        font-size: 13px;
+        margin-bottom: 6px;
+      }
+
+      .best-pill {
+        margin-bottom: 6px;
+        padding: 3px 10px;
+        font-size: 12px;
+      }
+
+      .section-label {
+        font-size: 11px;
+        margin-bottom: 5px;
+      }
+
+      .octave-grid {
+        grid-template-columns: repeat(6, 1fr);
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+
+      .octave-pill {
+        min-height: 44px;
+        padding: 4px 4px;
+      }
+
+      .octave-notes {
+        font-size: 13px;
+      }
+
+      .octave-hint {
+        font-size: 10px;
+      }
+
+      .mic-status-btn {
+        min-height: 40px;
+        margin-bottom: 8px;
+        padding: 6px 12px;
+        font-size: 13px;
+      }
+
+      .mic-help-box {
+        margin: -2px 0 8px;
+        padding: 7px 10px;
+      }
+
+      .mic-help-text {
+        margin-bottom: 6px;
+        font-size: 11.5px;
+      }
+
+      .mic-help-btn,
+      .mic-help-link {
+        min-height: 32px;
+        padding: 4px 10px;
+        font-size: 11.5px;
+      }
+
+      .primary-btn {
+        min-height: 44px;
+        font-size: 19px;
+        padding: 8px 18px;
+      }
+
+      .gameover-title {
+        font-size: 30px;
+        margin-bottom: 8px;
+      }
+
+      .btn-stack {
+        flex-direction: row;
+      }
+
+      .stat-value {
+        font-size: 26px;
+      }
+
+      .settings-title {
+        font-size: 26px;
+        margin-bottom: 8px;
+      }
+
+      .settings-section-label {
+        margin: 8px 0 6px;
+        padding-top: 8px;
+      }
+
+      .setting-row {
+        padding: 8px 12px;
+        margin-bottom: 8px;
+      }
+
+      .setting-label {
+        font-size: 14px;
+      }
+
+      .setting-desc {
+        font-size: 11px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Start Screen Overlay -->
+  <div id="title-overlay" class="overlay-layer">
+    <div class="card">
+      <button id="title-settings-btn" class="icon-settings-btn" type="button" aria-label="Settings" title="Settings">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+      <h1 class="game-title">PITCH WING</h1>
+      <p class="subtitle">Sing the target note to fly through each pipe</p>
+      <div id="title-best" class="best-pill hidden">Best Score: 0</div>
+      <div class="section-label">Select Your 1-Octave Range</div>
+      <div id="octave-grid" class="octave-grid" role="group" aria-label="Octave range"></div>
+      <button id="title-mic-btn" class="mic-status-btn" type="button" data-tone="idle">
+        <span class="hud-dot"></span>
+        <span id="title-mic-text">Tap to Enable Microphone</span>
+      </button>
+      <div id="mic-help-box" class="mic-help-box hidden" role="status" aria-live="polite">
+        <p id="mic-help-text" class="mic-help-text"></p>
+        <div class="mic-help-actions">
+          <button id="mic-help-drag-btn" class="mic-help-btn" type="button">Enable Click to Drag</button>
+          <button id="mic-help-settings-btn" class="mic-help-link" type="button">Open Settings</button>
+        </div>
+      </div>
+      <button id="start-btn" class="primary-btn" type="button" disabled>START</button>
+    </div>
+  </div>
+
+  <!-- Settings Overlay -->
+  <div id="settings-overlay" class="overlay-layer hidden">
+    <div class="card">
+      <h2 class="settings-title">SETTINGS</h2>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Show Note Rail</span>
+          <span class="setting-desc">Left pitch ruler with octave numbers and live note indicator</span>
+        </div>
+        <button id="toggle-note-rail-btn" class="toggle-pill" type="button" aria-pressed="false">OFF</button>
+      </div>
+      <div class="settings-section-label">Debug</div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Click to Drag</span>
+          <span class="setting-desc">Override mic and drag vertically on screen to move the bird</span>
+        </div>
+        <button id="toggle-click-drag-btn" class="toggle-pill" type="button" aria-pressed="false">OFF</button>
+      </div>
+      <button id="settings-close-btn" class="primary-btn" type="button">DONE</button>
+    </div>
+  </div>
+
+  <!-- Game Over Overlay -->
+  <div id="gameover-overlay" class="overlay-layer hidden">
+    <div class="card">
+      <h2 class="gameover-title">RUN OVER</h2>
+      <div class="score-row">
+        <div class="stat-box">
+          <span class="stat-label">Score</span>
+          <span id="final-score" class="stat-value">0</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Best</span>
+          <span id="best-score" class="stat-value">0</span>
+        </div>
+      </div>
+      <p class="gameover-meta">Octave: <strong id="gameover-octave">C4–C5</strong></p>
+      <div class="btn-stack">
+        <button id="restart-btn" class="primary-btn" type="button">RESTART</button>
+        <button id="change-octave-btn" class="secondary-btn" type="button">Change Octave</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Minimal Gameplay HUD Bar -->
+  <div id="hud-bar" class="hidden">
+    <button id="mic-badge" class="hud-pill" type="button" data-tone="idle">
+      <span class="hud-dot"></span>
+      <span id="mic-badge-text">Mic: Waiting for permission</span>
+    </button>
+    <div class="hud-actions">
+      <button id="hud-settings-btn" class="hud-btn" type="button">Settings</button>
+    </div>
+  </div>
+
+  <script src="dist/bundle.js"></script>
+</body>
+</html>
