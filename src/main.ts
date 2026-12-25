@@ -169,6 +169,7 @@ async function bootstrap(): Promise<void> {
   }
 
   const updateUi = (state: GamePublicState) => {
+
     titleOverlay.classList.toggle('hidden', state.screen !== 'title' || settingsOpen);
     gameoverOverlay.classList.toggle('hidden', state.screen !== 'gameover' || settingsOpen);
     settingsOverlay.classList.toggle('hidden', !settingsOpen || pitchTestOpen);
@@ -236,15 +237,15 @@ async function bootstrap(): Promise<void> {
 
   const pitchTester = new PitchTester(game.getPitchDetector(), {
     noteEl: byId<HTMLElement>('pt-note'),
-    detailEl: byId<HTMLElement>('pt-detail'),
+    hzEl: byId<HTMLElement>('pt-hz'),
     levelFill: byId<HTMLElement>('pt-level'),
     clarityFill: byId<HTMLElement>('pt-clarity'),
     tuneNeedle: byId<HTMLElement>('pt-needle'),
     canvas: byId<HTMLCanvasElement>('pt-canvas'),
   });
 
-  const setTestButton = (running: boolean) => {
-    ptToggleBtn.textContent = running ? 'STOP TEST' : 'START TEST';
+  const setTestButton = (running: boolean, label?: string) => {
+    ptToggleBtn.textContent = label ?? (running ? 'STOP TEST' : 'START TEST');
     ptToggleBtn.setAttribute('aria-pressed', running ? 'true' : 'false');
   };
 
@@ -269,14 +270,15 @@ async function bootstrap(): Promise<void> {
       stopPitchTest();
       return;
     }
-    pitchTester.showIdle('Requesting microphone…');
+    pitchTester.showIdle();
+    setTestButton(false, 'REQUESTING MIC…');
     void game.enableMic().then((status) => {
       if (status === 'active') {
         pitchTester.start();
         setTestButton(true);
       } else {
         const st = game.getPublicState();
-        pitchTester.showIdle(`Mic unavailable: ${st.micError || status}`);
+        setTestButton(false, `MIC UNAVAILABLE (${st.micError || status}) – RETRY`);
       }
     });
   });

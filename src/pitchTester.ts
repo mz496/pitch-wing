@@ -1,7 +1,7 @@
 import { PitchDetector } from './pitchDetector';
-import { midiToFreq, midiToNoteName, OctaveRange } from './types';
+import { midiToNoteName, OctaveRange, PitchReading } from './types';
 
-// Wide range (C2–C6) so the tester isn't biased by the octave picked for the game.
+// Wide detection range (C2–C6). The game is a narrower special case of this.
 const TEST_RANGE: OctaveRange = {
   id: 'test',
   label: 'C2–C6',
@@ -11,17 +11,29 @@ const TEST_RANGE: OctaveRange = {
 };
 
 const TRACE_SECONDS = 6;
+// Trace opacity reaches 1 once clarity has stayed >= CLARITY_HIGH for SUSTAIN_SEC.
+const CLARITY_HIGH = 0.9;
+const SUSTAIN_SEC = 0.05;
+const MIN_OPACITY = 0.2;
+const MARGIN_PX = 34; // right margin reserved for the bird dot
+
+// Mirrors PitchWingGame.update() (glide, hold, singing state) on absolute pitch, with no octave clamp.
+const BIRD_LERP_RATE = 12.5;
+const BIRD_SINGING_HOLD_SEC = 0.25;
+const BIRD_MIN_DT = 0.001;
+const BIRD_MAX_DT = 0.05;
 const TRACE_LOW = 48; // C3
 const TRACE_HIGH = 81; // A5
 
 interface TraceSample {
   t: number;
   midi: number | null;
+  opacity: number;
 }
 
 export interface PitchTesterElements {
   noteEl: HTMLElement;
-  detailEl: HTMLElement;
+  hzEl: HTMLElement;
   levelFill: HTMLElement;
   clarityFill: HTMLElement;
   tuneNeedle: HTMLElement;
@@ -32,11 +44,45 @@ export interface PitchTesterElements {
 export class PitchTester {
   private raf = 0;
   private samples: TraceSample[] = [];
+  private highSince: number | null = null;
+  private lastFrameT = 0;
+  private bird: { midi: number | null; target: number; singing: boolean; lastVoiceT: number } = {
+    midi: null,
+    target: 0,
+    singing: false,
+    lastVoiceT: -10,
+  };
+
+  // Note name is split into fixed-width slots (letter, accidental, octave) so the layout never shifts.
+  private readonly letterEl = document.createElement('span');
+  private readonly accidentalEl = document.createElement('span');
+  private readonly octaveEl = document.createElement('span');
 
   constructor(
     private readonly detector: PitchDetector,
     private readonly els: PitchTesterElements,
-  ) {}
+  ) {
+    for (const [el, cls] of [
+      [this.letterEl, 'pt-slot pt-slot-letter'],
+      [this.accidentalEl, 'pt-slot pt-slot-acc'],
+      [this.octaveEl, 'pt-slot pt-slot-oct'],
+    ] as const) {
+      el.className = cls;
+      els.noteEl.appendChild(el);
+    }
+  }
+
+  private setNote(midi: number | null): void {
+    const m = midi === null ? null : /^([A-G])(#?)(-?\d+)$/.exec(midiToNoteName(midi));
+    this.letterEl.textContent = m ? m[1] : '–';
+    this.accidentalEl.textContent = m ? m[2] : '';
+    this.octaveEl.textContent = m ? m[3] : '';
+  }
+
+  // Fixed-width "1046.5 Hz" (right-aligned in a monospace font) so digits don't jump around.
+  private setHz(hz: number | null): void {
+    this.els.hzEl.textContent = `${(hz === null ? '–' : hz.toFixed(1)).padStart(6)} Hz`;
+  }
 
   public isRunning(): boolean {
     return this.raf !== 0;
@@ -45,6 +91,9 @@ export class PitchTester {
   public start(): void {
     if (this.raf) return;
     this.samples = [];
+    this.highSince = null;
+    this.lastFrameT = performance.now() / 1000;
+    this.bird = { midi: null, target: 0, singing: false, lastVoiceT: -10 };
     const tick = () => {
       this.raf = requestAnimationFrame(tick);
       this.frame(performance.now() / 1000);
@@ -56,38 +105,61 @@ export class PitchTester {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.samples = [];
-    this.showIdle('Not listening');
+    this.highSince = null;
+    this.showIdle();
     this.drawTrace(0);
   }
 
-  public showIdle(message: string): void {
-    this.els.noteEl.textContent = '–';
-    this.els.detailEl.textContent = message;
+  public showIdle(): void {
+    this.setNote(null);
+    this.setHz(null);
     this.els.levelFill.style.width = '0%';
     this.els.clarityFill.style.width = '0%';
     this.els.tuneNeedle.style.left = '50%';
   }
 
+  private stepBird(reading: PitchReading | null, now: number): void {
+    const dt = Math.min(BIRD_MAX_DT, Math.max(BIRD_MIN_DT, now - this.lastFrameT));
+    this.lastFrameT = now;
+    const b = this.bird;
+    if (reading) {
+      b.target = reading.midi;
+      if (b.midi === null) b.midi = reading.midi;
+      b.singing = true;
+      b.lastVoiceT = now;
+    } else if (now - b.lastVoiceT > BIRD_SINGING_HOLD_SEC) {
+      b.singing = false;
+    }
+    if (b.midi !== null) b.midi += (b.target - b.midi) * (1 - Math.exp(-BIRD_LERP_RATE * dt));
+  }
+
   private frame(now: number): void {
     const reading = this.detector.detect(TEST_RANGE, now);
+    this.stepBird(reading, now);
     const level = this.detector.getLevel();
     this.els.levelFill.style.width = `${Math.round(level * 100)}%`;
 
-    this.samples.push({ t: now, midi: reading ? reading.midi : null });
+    if (reading && reading.clarity >= CLARITY_HIGH) {
+      if (this.highSince === null) this.highSince = now;
+    } else {
+      this.highSince = null;
+    }
+    const held = this.highSince === null ? 0 : now - this.highSince;
+    const opacity = MIN_OPACITY + (1 - MIN_OPACITY) * Math.min(1, held / SUSTAIN_SEC);
+
+    this.samples.push({ t: now, midi: reading ? reading.midi : null, opacity });
     while (this.samples.length && now - this.samples[0].t > TRACE_SECONDS) this.samples.shift();
 
     if (reading) {
       const rounded = Math.round(reading.midi);
       const cents = Math.round((reading.midi - rounded) * 100);
-      this.els.noteEl.textContent = midiToNoteName(reading.midi);
-      this.els.detailEl.textContent =
-        `${reading.frequency.toFixed(1)} Hz · ${cents > 0 ? '+' : ''}${cents} cents · ` +
-        `target ${midiToFreq(rounded).toFixed(1)} Hz`;
+      this.setNote(reading.midi);
+      this.setHz(reading.frequency);
       this.els.clarityFill.style.width = `${Math.round(reading.clarity * 100)}%`;
       this.els.tuneNeedle.style.left = `${50 + Math.max(-50, Math.min(50, cents))}%`;
     } else {
-      this.els.noteEl.textContent = '–';
-      this.els.detailEl.textContent = level > 0.05 ? 'Sound heard, no clear pitch' : 'Listening… sing or hum a note';
+      this.setNote(null);
+      this.setHz(null);
       this.els.clarityFill.style.width = '0%';
       this.els.tuneNeedle.style.left = '50%';
     }
@@ -125,23 +197,41 @@ export class PitchTester {
       }
     }
 
-    ctx.strokeStyle = '#0284C7';
+    const plotRight = w - MARGIN_PX * dpr;
+    const xOf = (t: number) => plotRight - ((now - t) / TRACE_SECONDS) * plotRight;
+    const clampY = (v: number) => Math.max(0, Math.min(h, v));
+
+    // Trace: opacity ramps to 1 after clarity stays high for SUSTAIN_SEC, so shaky detections look faint.
     ctx.lineWidth = 2.5 * dpr;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    let penDown = false;
-    ctx.beginPath();
-    for (const s of this.samples) {
-      if (s.midi === null) {
-        penDown = false;
-        continue;
-      }
-      const x = w - ((now - s.t) / TRACE_SECONDS) * w;
-      const yy = Math.max(0, Math.min(h, y(s.midi)));
-      if (penDown) ctx.lineTo(x, yy);
-      else ctx.moveTo(x, yy);
-      penDown = true;
+    for (let i = 1; i < this.samples.length; i++) {
+      const prev = this.samples[i - 1];
+      const cur = this.samples[i];
+      if (prev.midi === null || cur.midi === null) continue;
+      ctx.strokeStyle = `rgba(2, 132, 199, ${cur.opacity.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(xOf(prev.t), clampY(y(prev.midi)));
+      ctx.lineTo(xOf(cur.t), clampY(y(cur.midi)));
+      ctx.stroke();
     }
-    ctx.stroke();
+
+    // Bird dot in the right margin: where the bird would be, filled while "singing", hollow when idle.
+    if (this.raf !== 0 && this.bird.midi !== null) {
+      const birdMidi = this.bird.midi;
+      const cx = plotRight + (MARGIN_PX * dpr) / 2;
+      const cy = clampY(y(birdMidi));
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7 * dpr, 0, Math.PI * 2);
+      if (this.bird.singing) {
+        ctx.fillStyle = '#F97316';
+        ctx.fill();
+      } else {
+        ctx.lineWidth = 2.5 * dpr;
+        ctx.strokeStyle = '#F97316';
+        ctx.stroke();
+      }
+    }
+
   }
 }

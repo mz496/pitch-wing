@@ -126,7 +126,6 @@
     .pt-note {
       font-family: 'Lilita One', system-ui, sans-serif;
       font-size: 44px;
-      min-width: 92px;
       color: #0C4A6E;
       line-height: 1;
     }
@@ -134,8 +133,14 @@
     .pt-meter-label { font-size: 11px; font-weight: 700; color: #0369A1; text-transform: uppercase; letter-spacing: 0.06em; }
     .pt-bar { height: 8px; border-radius: 4px; background: #E0F2FE; margin: 2px 0 6px; overflow: hidden; }
     .pt-fill { height: 100%; width: 0%; background: #0EA5E9; border-radius: 4px; }
-    .pt-detail { font-size: 13px; color: #0C4A6E; margin: 8px 0; min-height: 18px; }
-    .pt-tune { position: relative; height: 10px; border-radius: 5px; background: #E0F2FE; margin-bottom: 10px; }
+    .pt-readout { width: 150px; flex: none; }
+    .pt-note { display: flex; align-items: baseline; height: 1.1em; }
+    .pt-slot { display: inline-block; text-align: center; white-space: nowrap; }
+    .pt-slot-letter { width: 0.8em; }
+    .pt-slot-acc { width: 0.9em; }
+    .pt-slot-oct { width: 0.75em; }
+    .pt-hz { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 16px; font-weight: 700; color: #0369A1; margin-top: 4px; white-space: pre; }
+    .pt-tune { margin-top: 10px; position: relative; height: 10px; border-radius: 5px; background: #E0F2FE; margin-bottom: 10px; }
     .pt-tune-center { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: #0369A1; }
     .pt-needle { position: absolute; top: -3px; width: 8px; height: 16px; margin-left: -4px; border-radius: 4px; background: #F97316; left: 50%; }
     .pt-canvas { width: 100%; flex: 1; min-height: 200px; display: block; border-radius: 10px; background: #fff; border: 2px solid #BAE6FD; box-sizing: border-box; }
@@ -785,7 +790,10 @@
       </div>
       <div class="pitch-test">
         <div class="pt-top">
-          <div id="pt-note" class="pt-note">–</div>
+          <div class="pt-readout">
+            <div id="pt-note" class="pt-note"></div>
+            <div id="pt-hz" class="pt-hz"></div>
+          </div>
           <div class="pt-meters">
             <div class="pt-meter-label">Level</div>
             <div class="pt-bar"><div id="pt-level" class="pt-fill"></div></div>
@@ -793,7 +801,6 @@
             <div class="pt-bar"><div id="pt-clarity" class="pt-fill"></div></div>
           </div>
         </div>
-        <div id="pt-detail" class="pt-detail">Not listening</div>
         <div class="pt-tune" aria-hidden="true"><div class="pt-tune-center"></div><div id="pt-needle" class="pt-needle"></div></div>
         <canvas id="pt-canvas" class="pt-canvas"></canvas>
         <button id="pt-toggle-btn" class="toggle-pill pt-btn" type="button" aria-pressed="false">START TEST</button>
