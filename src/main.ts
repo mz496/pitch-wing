@@ -1,4 +1,5 @@
 import { PitchWingGame } from './game';
+import { PitchTester } from './pitchTester';
 import { ensurePlayAndRecordAudioSession } from './sound';
 import { GamePublicState, MicBlockReason, MicStatus, OCTAVE_RANGES } from './types';
 
@@ -146,8 +147,14 @@ async function bootstrap(): Promise<void> {
   const bestScoreEl = byId<HTMLSpanElement>('best-score');
   const gameoverOctaveEl = byId<HTMLSpanElement>('gameover-octave');
 
+  const ptToggleBtn = byId<HTMLButtonElement>('pt-toggle-btn');
+  const ptBackBtn = byId<HTMLButtonElement>('pt-back-btn');
+  const openPitchTestBtn = byId<HTMLButtonElement>('open-pitch-test-btn');
+  const pitchTestOverlay = byId<HTMLDivElement>('pitchtest-overlay');
+
   const octaveButtons = new Map<string, HTMLButtonElement>();
   let settingsOpen = false;
+  let pitchTestOpen = false;
   let pausedForSettings = false;
 
   // Build quick-tap octave selector pills
@@ -164,7 +171,8 @@ async function bootstrap(): Promise<void> {
   const updateUi = (state: GamePublicState) => {
     titleOverlay.classList.toggle('hidden', state.screen !== 'title' || settingsOpen);
     gameoverOverlay.classList.toggle('hidden', state.screen !== 'gameover' || settingsOpen);
-    settingsOverlay.classList.toggle('hidden', !settingsOpen);
+    settingsOverlay.classList.toggle('hidden', !settingsOpen || pitchTestOpen);
+    pitchTestOverlay.classList.toggle('hidden', !settingsOpen || !pitchTestOpen);
     hudBar.classList.toggle('hidden', state.screen === 'title');
 
     // Sync active octave pill
@@ -226,6 +234,53 @@ async function bootstrap(): Promise<void> {
 
   const game = new PitchWingGame(canvas, { onStateChange: updateUi });
 
+  const pitchTester = new PitchTester(game.getPitchDetector(), {
+    noteEl: byId<HTMLElement>('pt-note'),
+    detailEl: byId<HTMLElement>('pt-detail'),
+    levelFill: byId<HTMLElement>('pt-level'),
+    clarityFill: byId<HTMLElement>('pt-clarity'),
+    tuneNeedle: byId<HTMLElement>('pt-needle'),
+    canvas: byId<HTMLCanvasElement>('pt-canvas'),
+  });
+
+  const setTestButton = (running: boolean) => {
+    ptToggleBtn.textContent = running ? 'STOP TEST' : 'START TEST';
+    ptToggleBtn.setAttribute('aria-pressed', running ? 'true' : 'false');
+  };
+
+  const stopPitchTest = () => {
+    pitchTester.stop();
+    setTestButton(false);
+  };
+
+  openPitchTestBtn.addEventListener('click', () => {
+    pitchTestOpen = true;
+    updateUi(game.getPublicState());
+  });
+
+  ptBackBtn.addEventListener('click', () => {
+    pitchTestOpen = false;
+    stopPitchTest();
+    updateUi(game.getPublicState());
+  });
+
+  ptToggleBtn.addEventListener('click', () => {
+    if (pitchTester.isRunning()) {
+      stopPitchTest();
+      return;
+    }
+    pitchTester.showIdle('Requesting microphone…');
+    void game.enableMic().then((status) => {
+      if (status === 'active') {
+        pitchTester.start();
+        setTestButton(true);
+      } else {
+        const st = game.getPublicState();
+        pitchTester.showIdle(`Mic unavailable: ${st.micError || status}`);
+      }
+    });
+  });
+
   const openSettings = () => {
     settingsOpen = true;
     const st = game.getPublicState();
@@ -239,6 +294,8 @@ async function bootstrap(): Promise<void> {
   const closeSettings = () => {
     if (!settingsOpen) return;
     settingsOpen = false;
+    pitchTestOpen = false;
+    stopPitchTest();
     if (pausedForSettings) {
       pausedForSettings = false;
       game.resume();
@@ -275,6 +332,10 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' && settingsOpen) {
       e.preventDefault();
+      if (pitchTestOpen) {
+        ptBackBtn.click();
+        return;
+      }
       closeSettings();
     }
   });

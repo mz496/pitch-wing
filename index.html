@@ -114,6 +114,38 @@
       border-top: 2px dashed #BAE6FD;
     }
 
+    .pitch-test {
+      text-align: left;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      border-radius: 14px;
+      border: 2px solid #BAE6FD;
+      background: #F0F9FF;
+    }
+    .pt-top { display: flex; align-items: center; gap: 14px; }
+    .pt-note {
+      font-family: 'Lilita One', system-ui, sans-serif;
+      font-size: 44px;
+      min-width: 92px;
+      color: #0C4A6E;
+      line-height: 1;
+    }
+    .pt-meters { flex: 1; }
+    .pt-meter-label { font-size: 11px; font-weight: 700; color: #0369A1; text-transform: uppercase; letter-spacing: 0.06em; }
+    .pt-bar { height: 8px; border-radius: 4px; background: #E0F2FE; margin: 2px 0 6px; overflow: hidden; }
+    .pt-fill { height: 100%; width: 0%; background: #0EA5E9; border-radius: 4px; }
+    .pt-detail { font-size: 13px; color: #0C4A6E; margin: 8px 0; min-height: 18px; }
+    .pt-tune { position: relative; height: 10px; border-radius: 5px; background: #E0F2FE; margin-bottom: 10px; }
+    .pt-tune-center { position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; background: #0369A1; }
+    .pt-needle { position: absolute; top: -3px; width: 8px; height: 16px; margin-left: -4px; border-radius: 4px; background: #F97316; left: 50%; }
+    .pt-canvas { width: 100%; flex: 1; min-height: 200px; display: block; border-radius: 10px; background: #fff; border: 2px solid #BAE6FD; box-sizing: border-box; }
+        .pt-btn { margin-top: 10px; width: 100%; }
+    .pt-card { width: min(760px, 96vw); height: min(92vh, 820px); display: flex; flex-direction: column; text-align: left; }
+    .pt-card .pitch-test { flex: 1; display: flex; flex-direction: column; min-height: 0; margin-bottom: 0; }
+    .pt-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .pt-title { margin: 0; }
+    .pt-back { white-space: nowrap; }
+
     .setting-row {
       display: flex;
       align-items: center;
@@ -732,7 +764,40 @@
         </div>
         <button id="toggle-click-drag-btn" class="toggle-pill" type="button" aria-pressed="false">OFF</button>
       </div>
+      <div class="settings-section-label">Pitch Test</div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <span class="setting-label">Pitch Tester</span>
+          <span class="setting-desc">See what the detector hears: note, Hz, cents and a live trace</span>
+        </div>
+        <button id="open-pitch-test-btn" class="toggle-pill" type="button">OPEN</button>
+      </div>
       <button id="settings-close-btn" class="primary-btn" type="button">DONE</button>
+    </div>
+  </div>
+
+  <!-- Pitch Test Overlay -->
+  <div id="pitchtest-overlay" class="overlay-layer hidden">
+    <div class="card pt-card">
+      <div class="pt-header">
+        <button id="pt-back-btn" class="toggle-pill pt-back" type="button">&larr; BACK</button>
+        <h2 class="settings-title pt-title">PITCH TEST</h2>
+      </div>
+      <div class="pitch-test">
+        <div class="pt-top">
+          <div id="pt-note" class="pt-note">–</div>
+          <div class="pt-meters">
+            <div class="pt-meter-label">Level</div>
+            <div class="pt-bar"><div id="pt-level" class="pt-fill"></div></div>
+            <div class="pt-meter-label">Clarity</div>
+            <div class="pt-bar"><div id="pt-clarity" class="pt-fill"></div></div>
+          </div>
+        </div>
+        <div id="pt-detail" class="pt-detail">Not listening</div>
+        <div class="pt-tune" aria-hidden="true"><div class="pt-tune-center"></div><div id="pt-needle" class="pt-needle"></div></div>
+        <canvas id="pt-canvas" class="pt-canvas"></canvas>
+        <button id="pt-toggle-btn" class="toggle-pill pt-btn" type="button" aria-pressed="false">START TEST</button>
+      </div>
     </div>
   </div>
 

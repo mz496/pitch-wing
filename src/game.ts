@@ -219,6 +219,10 @@ export class PitchWingGame {
     );
   }
 
+  public getPitchDetector(): PitchDetector {
+    return this.pitchDetector;
+  }
+
   public async retryMic(): Promise<void> {
     await this.enableMic();
   }
