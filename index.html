@@ -204,12 +204,6 @@
       color: #FFFFFF;
     }
 
-    .hud-actions {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    }
 
     .game-title {
       font-family: 'Lilita One', system-ui, sans-serif;
@@ -391,6 +385,45 @@
       gap: 10px;
     }
 
+    /* Game over: RESTART primary with a smaller secondary action beside it */
+    .btn-stack.btn-row {
+      flex-direction: row;
+      align-items: stretch;
+    }
+    .btn-stack.btn-row .primary-btn { flex: 2; width: auto; }
+    .btn-stack.btn-row .navy-btn { flex: 1; }
+
+    /* Dark blue variant of the red 3D button */
+    .navy-btn {
+      background: #0C4A6E;
+      border-color: #082F49;
+      box-shadow: 0 5px 0 #082F49;
+    }
+    .navy-btn:active:not(:disabled) {
+      box-shadow: 0 2px 0 #082F49;
+    }
+
+    /* Pause button: top-right, same size as the score pill drawn on the canvas */
+    .pause-btn {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      right: max(20px, env(safe-area-inset-right));
+      width: 48px;
+      height: 48px;
+      min-height: 0;
+      padding: 0;
+      z-index: 8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+    }
+    .pause-btn svg { width: 22px; height: 22px; fill: #FFFFFF; pointer-events: none; }
+    @media (max-width: 499.98px), (max-height: 499.98px) {
+      .pause-btn { top: max(12px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); width: 42px; height: 42px; }
+      .pause-btn svg { width: 18px; height: 18px; }
+    }
+
     /* Minimal HUD bottom-left bar so top-left host Play menu and top-right score stay 100% clear */
     #hud-bar {
       position: fixed;
@@ -447,19 +480,6 @@
       background: #F59E0B;
     }
 
-    .hud-btn {
-      pointer-events: auto;
-      min-height: 36px;
-      padding: 6px 14px;
-      border-radius: 999px;
-      border: 2px solid #0369A1;
-      background: rgba(255, 255, 255, 0.9);
-      color: #0C4A6E;
-      font-family: 'Varela Round', system-ui, sans-serif;
-      font-size: 13px;
-      font-weight: 700;
-      cursor: pointer;
-    }
 
     .mic-retry-btn {
       padding: 3px 9px;
@@ -823,12 +843,15 @@
         </div>
       </div>
       <p class="gameover-meta">Octave: <strong id="gameover-octave">C4–C5</strong></p>
-      <div class="btn-stack">
+      <div class="btn-stack btn-row">
         <button id="restart-btn" class="primary-btn" type="button">RESTART</button>
-        <button id="change-octave-btn" class="secondary-btn" type="button">Change Octave</button>
+        <button id="home-btn" class="primary-btn navy-btn" type="button">HOME</button>
       </div>
     </div>
   </div>
+
+  <!-- Pause / resume (visible during countdown and play) -->
+  <button id="pause-btn" class="primary-btn pause-btn hidden" type="button" aria-label="Pause"></button>
 
   <!-- Minimal Gameplay HUD Bar -->
   <div id="hud-bar" class="hidden">
@@ -836,9 +859,7 @@
       <span class="hud-dot"></span>
       <span id="mic-badge-text">Mic: Waiting for permission</span>
     </button>
-    <div class="hud-actions">
-      <button id="hud-settings-btn" class="hud-btn" type="button">Settings</button>
-    </div>
+
   </div>
 
   <script src="dist/bundle.js"></script>

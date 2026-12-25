@@ -39,6 +39,7 @@ export interface RenderContextState {
   targetPipe: Pipe | null;
   showNoteRail: boolean;
   time: number;
+  micLevel: number | null; // 0..1, null when no live mic (hidden)
 }
 
 export function computeLayout(width: number, height: number): LayoutMetrics {
@@ -671,7 +672,8 @@ export class GameRenderer {
 
     const pillW = Math.max(layout.compact ? 58 : 70, textW + 30);
     const pillH = layout.compact ? 42 : 48;
-    const rightMargin = layout.compact ? 14 : 20;
+    // Leave room for the pause button (same size as this pill) in the top-right corner.
+    const rightMargin = (layout.compact ? 14 : 20) + pillH + 10;
     const topMargin = layout.compact ? 12 : 16;
     const x = layout.width - rightMargin - pillW;
     const y = topMargin;
@@ -690,6 +692,33 @@ export class GameRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, x + pillW / 2, y + pillH / 2 + 1);
+    ctx.restore();
+
+    if (state.micLevel !== null) {
+      this.drawMicLevelBar(x - 10, y, pillH, state.micLevel);
+    }
+  }
+
+  /** Tiny vertical mic level meter; its right edge sits at `rightX`, aligned with the score pill. */
+  private drawMicLevelBar(rightX: number, y: number, h: number, level: number): void {
+    const { ctx } = this;
+    const w = 8;
+    const x = rightX - w;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    this.roundRect(ctx, x, y, w, h, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#0369A1';
+    ctx.lineWidth = 2;
+    this.roundRect(ctx, x, y, w, h, 4);
+    ctx.stroke();
+
+    const fillH = Math.max(0, Math.min(1, level)) * (h - 4);
+    if (fillH > 0.5) {
+      ctx.fillStyle = level > 0.9 ? '#F59E0B' : '#22C55E';
+      this.roundRect(ctx, x + 2, y + h - 2 - fillH, w - 4, fillH, 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 

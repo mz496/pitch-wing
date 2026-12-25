@@ -239,6 +239,8 @@ export class PitchWingGame {
       this.pitchDetector.resumeContext();
     }
 
+    this.paused = false;
+
     // Reset run state immediately so Start CTA dismisses the title overlay cleanly on first tap
     this.score = 0;
     this.pipes = [];
@@ -264,6 +266,7 @@ export class PitchWingGame {
   public goToTitle(): void {
     this.sound.unlock();
     this.sound.playUiTap();
+    this.paused = false;
     this.screen = 'title';
     this.pipes = [];
     this.pointerDragging = false;
@@ -539,6 +542,7 @@ export class PitchWingGame {
       targetPipe: this.getNextTargetPipe(),
       showNoteRail: this.showNoteRail,
       time: this.time,
+      micLevel: this.clickToDrag ? null : this.pitchDetector.isActive() ? this.pitchDetector.getLevel() : null,
     });
   }
 

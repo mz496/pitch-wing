@@ -133,13 +133,13 @@ async function bootstrap(): Promise<void> {
   const micHelpDragBtn = byId<HTMLButtonElement>('mic-help-drag-btn');
   const micHelpSettingsBtn = byId<HTMLButtonElement>('mic-help-settings-btn');
   const titleSettingsBtn = byId<HTMLButtonElement>('title-settings-btn');
-  const hudSettingsBtn = byId<HTMLButtonElement>('hud-settings-btn');
+  const pauseBtn = byId<HTMLButtonElement>('pause-btn');
   const toggleNoteRailBtn = byId<HTMLButtonElement>('toggle-note-rail-btn');
   const toggleClickDragBtn = byId<HTMLButtonElement>('toggle-click-drag-btn');
   const settingsCloseBtn = byId<HTMLButtonElement>('settings-close-btn');
   const startBtn = byId<HTMLButtonElement>('start-btn');
   const restartBtn = byId<HTMLButtonElement>('restart-btn');
-  const changeOctaveBtn = byId<HTMLButtonElement>('change-octave-btn');
+  const homeBtn = byId<HTMLButtonElement>('home-btn');
   const micBadge = byId<HTMLButtonElement>('mic-badge');
   const micBadgeText = byId<HTMLSpanElement>('mic-badge-text');
   const titleBest = byId<HTMLDivElement>('title-best');
@@ -155,6 +155,7 @@ async function bootstrap(): Promise<void> {
   const octaveButtons = new Map<string, HTMLButtonElement>();
   let settingsOpen = false;
   let pitchTestOpen = false;
+  let userPaused = false;
   let pausedForSettings = false;
 
   // Build quick-tap octave selector pills
@@ -175,6 +176,14 @@ async function bootstrap(): Promise<void> {
     settingsOverlay.classList.toggle('hidden', !settingsOpen || pitchTestOpen);
     pitchTestOverlay.classList.toggle('hidden', !settingsOpen || !pitchTestOpen);
     hudBar.classList.toggle('hidden', state.screen === 'title');
+
+    const inRun = state.screen === 'countdown' || state.screen === 'playing';
+    pauseBtn.classList.toggle('hidden', !inRun || settingsOpen);
+    if (!inRun && userPaused) {
+      userPaused = false;
+      pauseBtn.innerHTML = PAUSE_ICON;
+      pauseBtn.setAttribute('aria-label', 'Pause');
+    }
 
     // Sync active octave pill
     for (const [id, btn] of octaveButtons) {
@@ -226,6 +235,9 @@ async function bootstrap(): Promise<void> {
         micHelpBox.classList.add('hidden');
       }
     }
+
+    // The level meter on the canvas replaces the "Mic: Listening" pill; keep the pill for errors/retry.
+    micBadge.classList.toggle('hidden', micReady && !state.clickToDrag);
 
     // Gate Start & Restart on active mic unless Click to Drag debug mode overrides it
     startBtn.disabled = !canStart;
@@ -320,7 +332,6 @@ async function bootstrap(): Promise<void> {
 
   micHelpSettingsBtn.addEventListener('click', openSettings);
   titleSettingsBtn.addEventListener('click', openSettings);
-  hudSettingsBtn.addEventListener('click', openSettings);
   settingsCloseBtn.addEventListener('click', closeSettings);
 
   toggleNoteRailBtn.addEventListener('click', () => {
@@ -356,11 +367,24 @@ async function bootstrap(): Promise<void> {
     void game.startRun();
   });
 
-  changeOctaveBtn.addEventListener('click', () => {
+  const goHome = () => {
     settingsOpen = false;
     pausedForSettings = false;
     game.goToTitle();
-  });
+  };
+  homeBtn.addEventListener('click', goHome);
+
+  const PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1.5"/><rect x="14" y="4" width="5" height="16" rx="1.5"/></svg>';
+  const PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>';
+  const setPaused = (paused: boolean) => {
+    userPaused = paused;
+    if (paused) game.pause();
+    else game.resume();
+    pauseBtn.innerHTML = paused ? PLAY_ICON : PAUSE_ICON;
+    pauseBtn.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+  };
+  pauseBtn.innerHTML = PAUSE_ICON;
+  pauseBtn.addEventListener('click', () => setPaused(!userPaused));
 
   micBadge.addEventListener('click', () => {
     if (game.getPublicState().clickToDrag) return;
