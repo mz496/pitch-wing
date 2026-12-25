@@ -1,4 +1,5 @@
 import { PitchDetector } from './pitchDetector';
+import { BIRD_SMOOTHING_RATE, snapTarget } from './birdControl';
 import { midiToNoteName, OctaveRange, PitchReading } from './types';
 
 // Wide detection range (C2–C6). The game is a narrower special case of this.
@@ -17,8 +18,7 @@ const SUSTAIN_SEC = 0.05;
 const MIN_OPACITY = 0.2;
 const MARGIN_PX = 34; // right margin reserved for the bird dot
 
-// Mirrors PitchWingGame.update() (glide, hold, singing state) on absolute pitch, with no octave clamp.
-const BIRD_LERP_RATE = 12.5;
+// Mirrors PitchWingGame.update() (semitone snap, glide, hold, singing state) on absolute pitch, with no octave clamp.
 const BIRD_SINGING_HOLD_SEC = 0.25;
 const BIRD_MIN_DT = 0.001;
 const BIRD_MAX_DT = 0.05;
@@ -123,14 +123,18 @@ export class PitchTester {
     this.lastFrameT = now;
     const b = this.bird;
     if (reading) {
-      b.target = reading.midi;
-      if (b.midi === null) b.midi = reading.midi;
+      if (b.midi === null) {
+        b.target = Math.round(reading.midi);
+        b.midi = b.target;
+      } else {
+        b.target = snapTarget(b.target, reading.midi);
+      }
       b.singing = true;
       b.lastVoiceT = now;
     } else if (now - b.lastVoiceT > BIRD_SINGING_HOLD_SEC) {
       b.singing = false;
     }
-    if (b.midi !== null) b.midi += (b.target - b.midi) * (1 - Math.exp(-BIRD_LERP_RATE * dt));
+    if (b.midi !== null) b.midi += (b.target - b.midi) * (1 - Math.exp(-BIRD_SMOOTHING_RATE * dt));
   }
 
   private frame(now: number): void {

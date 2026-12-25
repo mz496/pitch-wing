@@ -8,6 +8,13 @@ import {
   OctaveRange,
   Pipe,
 } from './types';
+import { LEVELS, NOTE_COUNT } from './levels';
+
+const UI_FONT = 'system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
+const PIPE_COLOR = '#00BAC8';
+const PIPE_CLEARED_COLOR = '#4DE678';
+const SKY_WIPE_SECONDS = 0.6;
+const LEVEL_BANNER_SECONDS = 1.7;
 
 export interface LayoutMetrics {
   width: number;
@@ -20,7 +27,6 @@ export interface LayoutMetrics {
   birdHitRadius: number;
   birdVisualScale: number;
   pipeWidth: number;
-  gapHalfHeight: number;
   rulerWidth: number;
   compact: boolean;
 }
@@ -39,23 +45,29 @@ export interface RenderContextState {
   targetPipe: Pipe | null;
   showNoteRail: boolean;
   time: number;
+  levelIndex: number;
+  prevLevelIndex: number;
+  levelAge: number; // seconds since the last level change
+  scoreAge: number; // seconds since the last point
   micLevel: number | null; // 0..1, null when no live mic (hidden)
 }
 
 export function computeLayout(width: number, height: number): LayoutMetrics {
   const compact = height < 500 || width < 500;
-  const playTop = height < 460 ? 56 : 78;
-  const playBottom = height - (height < 460 ? 64 : 84);
-  const playHeight = Math.max(160, playBottom - playTop);
-  const semitoneStep = playHeight / 12;
+
+  // Proportions measured from the reference: 12 notes (C..B) spaced 4.49% of the height apart,
+  // with C sitting at 76.25% of the height. Everything else is sized in semitone-steps.
+  const semitoneStep = height * 0.0449;
+  const playBottom = height * 0.7625;
+  const playTop = playBottom - (NOTE_COUNT - 1) * semitoneStep;
+  const playHeight = playBottom - playTop;
 
   const rulerWidth = width < 480 ? 48 : 58;
-  const birdX = Math.max(rulerWidth + 54, Math.min(width * 0.28, 280));
+  const birdX = width * 0.256;
 
-  const birdHitRadius = Math.max(7.5, Math.min(18, semitoneStep * 0.28));
-  const birdVisualScale = Math.max(0.68, Math.min(1.22, semitoneStep / 34));
-  const pipeWidth = Math.max(48, Math.min(72, width * 0.085));
-  const gapHalfHeight = semitoneStep * 0.85;
+  const birdHitRadius = semitoneStep * 0.3;
+  const birdVisualScale = Math.max(0.6, Math.min(1.5, semitoneStep / 43.1));
+  const pipeWidth = semitoneStep * 0.766;
 
   return {
     width,
@@ -68,20 +80,19 @@ export function computeLayout(width: number, height: number): LayoutMetrics {
     birdHitRadius,
     birdVisualScale,
     pipeWidth,
-    gapHalfHeight,
     rulerWidth,
     compact,
   };
 }
 
 export function semitoneToY(semitone: number, layout: LayoutMetrics): number {
-  const clamped = Math.max(-0.35, Math.min(12.35, semitone));
+  const clamped = Math.max(-0.35, Math.min(NOTE_COUNT - 1 + 0.35, semitone));
   return layout.playBottom - clamped * layout.semitoneStep;
 }
 
 export function yToSemitone(y: number, layout: LayoutMetrics): number {
   const raw = (layout.playBottom - y) / layout.semitoneStep;
-  return Math.max(0, Math.min(12, raw));
+  return Math.max(0, Math.min(NOTE_COUNT - 1, raw));
 }
 
 export class GameRenderer {
@@ -96,7 +107,7 @@ export class GameRenderer {
     const { layout, screen } = state;
 
     ctx.save();
-    this.drawSky(layout);
+    this.drawSky(state);
     this.drawClouds(state.clouds, layout);
 
     if (state.showNoteRail && (screen === 'countdown' || screen === 'playing' || screen === 'gameover')) {
@@ -121,48 +132,59 @@ export class GameRenderer {
       this.drawScoreCounter(state);
     }
 
+    if (screen === 'playing') {
+      this.drawLevelBanner(state);
+    }
+
     ctx.restore();
   }
 
-  private drawSky(layout: LayoutMetrics): void {
+  private skyGradient(top: string, bottom: string, height: number): CanvasGradient {
+    const grad = this.ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, top);
+    grad.addColorStop(1, bottom);
+    return grad;
+  }
+
+  /** Level sky gradient; on a level change the new sky wipes in from the right with a soft bright edge. */
+  private drawSky(state: RenderContextState): void {
     const { ctx } = this;
-    const grad = ctx.createLinearGradient(0, 0, 0, layout.height);
-    grad.addColorStop(0, '#6BC5F8');
-    grad.addColorStop(0.52, '#A7DEFC');
-    grad.addColorStop(1, '#DFF4FF');
-    ctx.fillStyle = grad;
+    const { layout, levelIndex, prevLevelIndex, levelAge } = state;
+    const cur = LEVELS[levelIndex];
+    const prev = LEVELS[prevLevelIndex];
+
+    const p = Math.max(0, Math.min(1, levelAge / SKY_WIPE_SECONDS));
+    if (p >= 1 || levelIndex === prevLevelIndex) {
+      ctx.fillStyle = this.skyGradient(cur.skyTop, cur.skyBottom, layout.height);
+      ctx.fillRect(0, 0, layout.width, layout.height);
+      return;
+    }
+
+    ctx.fillStyle = this.skyGradient(prev.skyTop, prev.skyBottom, layout.height);
     ctx.fillRect(0, 0, layout.width, layout.height);
 
-    // Subtle soft lower horizon cloud mist
-    const mistGrad = ctx.createLinearGradient(0, layout.height - 70, 0, layout.height);
-    mistGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-    mistGrad.addColorStop(1, 'rgba(255, 255, 255, 0.45)');
-    ctx.fillStyle = mistGrad;
-    ctx.fillRect(0, layout.height - 70, layout.width, 70);
+    const edgeX = layout.width * (1 - p);
+    ctx.fillStyle = this.skyGradient(cur.skyTop, cur.skyBottom, layout.height);
+    ctx.fillRect(edgeX, 0, layout.width - edgeX, layout.height);
+
+    const band = ctx.createLinearGradient(edgeX - 50, 0, edgeX + 14, 0);
+    band.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    band.addColorStop(0.7, 'rgba(255, 255, 255, 0.5)');
+    band.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(edgeX - 50, 0, 64, layout.height);
   }
 
   private drawClouds(clouds: Cloud[], layout: LayoutMetrics): void {
     const { ctx } = this;
     for (const cloud of clouds) {
-      const cx = cloud.x;
-      const cy = cloud.yFrac * layout.height;
-      const s = cloud.scale;
-
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(s, s);
+      ctx.translate(cloud.x, cloud.yFrac * layout.height);
+      ctx.scale(cloud.scale, cloud.scale);
       ctx.globalAlpha = cloud.opacity;
-
-      // Soft sky-tinted underside shadow
-      ctx.fillStyle = '#D7EEFA';
-      this.traceCloudPath(ctx, cloud.variant, 0, 5);
-      ctx.fill();
-
-      // Fluffy bright white cloud body
       ctx.fillStyle = '#FFFFFF';
       this.traceCloudPath(ctx, cloud.variant, 0, 0);
       ctx.fill();
-
       ctx.restore();
     }
   }
@@ -219,7 +241,7 @@ export class GameRenderer {
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
 
-    for (let s = 0; s <= 12; s++) {
+    for (let s = 0; s < NOTE_COUNT; s++) {
       const y = semitoneToY(s, layout);
       const midi = octave.rootMidi + s;
       const natural = isNaturalNote(midi);
@@ -272,165 +294,43 @@ export class GameRenderer {
 
   private drawPipes(state: RenderContextState): void {
     const { ctx } = this;
-    const { pipes, layout, octave, targetPipe } = state;
+    const { pipes, layout, octave, time } = state;
+    const radius = Math.min(9, layout.pipeWidth / 2);
+    const overshoot = 40;
 
     for (const pipe of pipes) {
       const gapCenterY = semitoneToY(pipe.targetSemitone, layout);
-      const gapTop = gapCenterY - layout.gapHalfHeight;
-      const gapBottom = gapCenterY + layout.gapHalfHeight;
+      const gapTop = gapCenterY - pipe.gapHalf;
+      const gapBottom = gapCenterY + pipe.gapHalf;
 
-      const palette = pipe.cleared
-        ? {
-            body: '#22C55E',
-            highlight: '#7CE8A5',
-            shadow: '#16A34A',
-            stroke: '#14532D',
-          }
-        : {
-            body: '#00C8E8',
-            highlight: '#6BF0FF',
-            shadow: '#0096B8',
-            stroke: '#005F75',
-          };
-
-      const capHeight = Math.max(18, Math.min(26, layout.pipeWidth * 0.4));
-      const capOverhang = 5;
-
-      // Top pipe
-      if (gapTop > 0) {
-        this.drawPipeSegment(
-          pipe.x,
-          -4,
-          pipe.width,
-          gapTop + 4,
-          capHeight,
-          capOverhang,
-          'top',
-          palette,
-        );
+      ctx.save();
+      if (pipe.cleared) {
+        // Bright green with a soft glow once the pipe is behind the bird
+        ctx.fillStyle = PIPE_CLEARED_COLOR;
+        ctx.shadowColor = 'rgba(74, 222, 128, 0.95)';
+        ctx.shadowBlur = 16;
+      } else {
+        ctx.fillStyle = PIPE_COLOR;
       }
+      this.roundRect(ctx, pipe.x, -overshoot, pipe.width, gapTop + overshoot, radius);
+      ctx.fill();
+      this.roundRect(ctx, pipe.x, gapBottom, pipe.width, layout.height - gapBottom + overshoot, radius);
+      ctx.fill();
+      ctx.restore();
 
-      // Bottom pipe
-      if (gapBottom < layout.height) {
-        this.drawPipeSegment(
-          pipe.x,
-          gapBottom,
-          pipe.width,
-          layout.height - gapBottom + 4,
-          capHeight,
-          capOverhang,
-          'bottom',
-          palette,
-        );
-      }
-
-      // Target note badge on uncleared pipes (pitch class only, no octave number)
-      if (!pipe.cleared) {
-        const noteName = midiToPitchClass(octave.rootMidi + pipe.targetSemitone);
-        const isPrimary = targetPipe?.id === pipe.id;
-        this.drawPipeGoalBadge(
-          pipe.x + pipe.width / 2,
-          gapCenterY,
-          noteName,
-          isPrimary,
-          layout.compact,
-        );
-      }
+      // Target note letter centered in the opening
+      const noteName = midiToPitchClass(octave.rootMidi + pipe.targetSemitone);
+      ctx.save();
+      ctx.font = `700 ${Math.round(layout.semitoneStep * 0.52)}px ${UI_FONT}`;
+      ctx.fillStyle = '#111111';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(noteName, pipe.x + pipe.width / 2, gapCenterY + 1);
+      ctx.restore();
     }
+    void time;
   }
 
-  private drawPipeSegment(
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    capH: number,
-    overhang: number,
-    side: 'top' | 'bottom',
-    palette: { body: string; highlight: string; shadow: string; stroke: string },
-  ): void {
-    const { ctx } = this;
-    if (h <= 0) return;
-
-    const actualCapH = Math.min(capH, h);
-    const bodyX = x;
-    const bodyW = w;
-
-    // Main shaft
-    ctx.fillStyle = palette.body;
-    ctx.fillRect(bodyX, y, bodyW, h);
-
-    // Clean vector specular stripe (left) and shade stripe (right)
-    ctx.fillStyle = palette.highlight;
-    ctx.fillRect(bodyX + bodyW * 0.14, y, bodyW * 0.18, h);
-    ctx.fillStyle = palette.shadow;
-    ctx.fillRect(bodyX + bodyW * 0.74, y, bodyW * 0.22, h);
-
-    ctx.strokeStyle = palette.stroke;
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(bodyX, y, bodyW, h);
-
-    // Flanged lip cap
-    const capX = x - overhang;
-    const capW = w + overhang * 2;
-    const capY = side === 'top' ? y + h - actualCapH : y;
-
-    ctx.fillStyle = palette.body;
-    this.roundRect(ctx, capX, capY, capW, actualCapH, 5);
-    ctx.fill();
-
-    ctx.save();
-    this.roundRect(ctx, capX, capY, capW, actualCapH, 5);
-    ctx.clip();
-    ctx.fillStyle = palette.highlight;
-    ctx.fillRect(capX + capW * 0.12, capY, capW * 0.18, actualCapH);
-    ctx.fillStyle = palette.shadow;
-    ctx.fillRect(capX + capW * 0.76, capY, capW * 0.2, actualCapH);
-    ctx.restore();
-
-    ctx.strokeStyle = palette.stroke;
-    ctx.lineWidth = 2.5;
-    this.roundRect(ctx, capX, capY, capW, actualCapH, 5);
-    ctx.stroke();
-  }
-
-  private drawPipeGoalBadge(
-    cx: number,
-    cy: number,
-    noteName: string,
-    isPrimary: boolean,
-    compact: boolean,
-  ): void {
-    const { ctx } = this;
-    ctx.save();
-
-    const fontSize = compact ? 13 : 15;
-    ctx.font = `700 ${fontSize}px "Varela Round", sans-serif`;
-    const textW = ctx.measureText(noteName).width;
-    const pillW = Math.max(compact ? 36 : 42, textW + 14);
-    const pillH = compact ? 22 : 25;
-
-    ctx.globalAlpha = isPrimary ? 0.96 : 0.72;
-    ctx.fillStyle = isPrimary ? '#0C4A6E' : 'rgba(12, 74, 110, 0.75)';
-    this.roundRect(ctx, cx - pillW / 2, cy - pillH / 2, pillW, pillH, pillH / 2);
-    ctx.fill();
-
-    ctx.strokeStyle = isPrimary ? '#FFFFFF' : 'rgba(255, 255, 255, 0.6)';
-    ctx.lineWidth = isPrimary ? 2 : 1.5;
-    this.roundRect(ctx, cx - pillW / 2, cy - pillH / 2, pillW, pillH, pillH / 2);
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(noteName, cx, cy + 0.5);
-
-    ctx.restore();
-  }
-
-  /**
-   * Cute red cardinal bird vector art with a crisp cross symbol on its wing.
-   */
   private drawCardinal(state: RenderContextState): void {
     const { ctx } = this;
     const { bird, layout } = state;
@@ -440,137 +340,74 @@ export class GameRenderer {
     ctx.translate(bird.x, bird.y);
     ctx.rotate(bird.tilt);
     ctx.scale(scale, scale);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
 
-    // Tail feathers (left)
-    ctx.fillStyle = '#B91C1C';
-    ctx.strokeStyle = '#7F1D1D';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-18, -2);
-    ctx.lineTo(-34, -9);
-    ctx.lineTo(-30, 0);
-    ctx.lineTo(-35, 8);
-    ctx.lineTo(-17, 7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    const BODY = '#FF4650';
+    const OUTLINE = '#111111';
 
-    // Plump cardinal body
-    ctx.fillStyle = '#EF233C';
-    ctx.strokeStyle = '#7F1D1D';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.ellipse(0, 1, 21, 17, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Soft bright belly highlight
-    ctx.fillStyle = '#FF6B7A';
-    ctx.beginPath();
-    ctx.ellipse(2, 6, 12, 8, -0.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Iconic pointed cardinal crest
-    ctx.fillStyle = '#EF233C';
-    ctx.strokeStyle = '#7F1D1D';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(-8, -14);
-    ctx.quadraticCurveTo(-5, -28, 3, -27);
-    ctx.quadraticCurveTo(2, -19, 8, -15);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Iconic black cardinal face mask
-    ctx.fillStyle = '#1E1B18';
-    ctx.beginPath();
-    ctx.moveTo(6, -10);
-    ctx.quadraticCurveTo(18, -9, 20, 0);
-    ctx.quadraticCurveTo(18, 9, 8, 8);
-    ctx.quadraticCurveTo(4, 2, 6, -10);
-    ctx.closePath();
-    ctx.fill();
-
-    // Warm orange cardinal beak
-    ctx.fillStyle = '#FF9F1C';
-    ctx.strokeStyle = '#9A3412';
+    // Fish-style tail on the left
+    ctx.fillStyle = BODY;
+    ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(18, -5);
-    ctx.lineTo(31, 0);
-    ctx.lineTo(18, 4);
+    ctx.moveTo(-18, -5);
+    ctx.lineTo(-31, -11);
+    ctx.quadraticCurveTo(-35, -9, -32, -5);
+    ctx.lineTo(-28, 0);
+    ctx.lineTo(-32, 5);
+    ctx.quadraticCurveTo(-35, 9, -31, 11);
+    ctx.lineTo(-18, 6);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Lower beak accent
-    ctx.fillStyle = '#E07A00';
+    // Rounded-square body
     ctx.beginPath();
-    ctx.moveTo(18, 1);
-    ctx.lineTo(27, 1);
-    ctx.lineTo(18, 5);
+    ctx.moveTo(-12, -21);
+    ctx.lineTo(12, -21);
+    ctx.quadraticCurveTo(22, -21, 22, -11);
+    ctx.lineTo(22, 11);
+    ctx.quadraticCurveTo(22, 21, 12, 21);
+    ctx.lineTo(-12, 21);
+    ctx.quadraticCurveTo(-22, 21, -22, 11);
+    ctx.lineTo(-22, -11);
+    ctx.quadraticCurveTo(-22, -21, -12, -21);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
 
-    // Expressive eye with crisp white catchlight
-    ctx.fillStyle = '#FFFFFF';
+    // Beak
+    ctx.fillStyle = '#F2C200';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.arc(11, -4, 4.5, 0, Math.PI * 2);
+    ctx.moveTo(22, -8);
+    ctx.lineTo(30, -4);
+    ctx.lineTo(22, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Eye
+    ctx.fillStyle = OUTLINE;
+    ctx.beginPath();
+    ctx.arc(12.5, -7.5, 3.2, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#111827';
-    ctx.beginPath();
-    ctx.arc(12.2, -4, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(13.1, -5.1, 1.0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Animated wing with crisp cross symbol (+)
-    const flapAngle = Math.sin(bird.wingPhase) * 0.32;
+    // Wing (slow gentle flap)
+    const flap = Math.sin(bird.wingPhase) * 0.12;
     ctx.save();
-    ctx.translate(-3, 2);
-    ctx.rotate(flapAngle);
-
-    ctx.fillStyle = '#C81E32';
-    ctx.strokeStyle = '#7F1D1D';
-    ctx.lineWidth = 2;
+    ctx.translate(-8, -6);
+    ctx.rotate(0.9 + flap);
+    ctx.fillStyle = '#C8323A';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.ellipse(-3, 2, 13, 9.5, -0.18, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 13, 7.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-
-    // Crisp white cross symbol on the wing
-    ctx.fillStyle = '#FFFFFF';
-    ctx.strokeStyle = '#7F1D1D';
-    ctx.lineWidth = 0.8;
-    const crossCx = -3.5;
-    const crossCy = 2.2;
-    const armLen = 5.6;
-    const armThick = 2.6;
-
-    // Draw unified cross silhouette
-    ctx.beginPath();
-    ctx.moveTo(crossCx - armThick / 2, crossCy - armLen);
-    ctx.lineTo(crossCx + armThick / 2, crossCy - armLen);
-    ctx.lineTo(crossCx + armThick / 2, crossCy - armThick / 2);
-    ctx.lineTo(crossCx + armLen, crossCy - armThick / 2);
-    ctx.lineTo(crossCx + armLen, crossCy + armThick / 2);
-    ctx.lineTo(crossCx + armThick / 2, crossCy + armThick / 2);
-    ctx.lineTo(crossCx + armThick / 2, crossCy + armLen);
-    ctx.lineTo(crossCx - armThick / 2, crossCy + armLen);
-    ctx.lineTo(crossCx - armThick / 2, crossCy + armThick / 2);
-    ctx.lineTo(crossCx - armLen, crossCy + armThick / 2);
-    ctx.lineTo(crossCx - armLen, crossCy - armThick / 2);
-    ctx.lineTo(crossCx - armThick / 2, crossCy - armThick / 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
     ctx.restore();
+
     ctx.restore();
   }
 
@@ -610,96 +447,115 @@ export class GameRenderer {
 
   private drawCountdown(state: RenderContextState): void {
     const { ctx } = this;
-    const { layout, countdownValue, countdownFrac, octave } = state;
+    const { layout, countdownValue, octave } = state;
     if (countdownValue <= 0) return;
 
     const cx = layout.width / 2;
-    const cy = layout.height * 0.44;
-    const pulse = 1 + (1 - Math.min(1, countdownFrac * 2.5)) * 0.22;
+    const cy = layout.height * 0.305;
 
     ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(pulse, pulse);
-
-    const numSize = layout.compact ? 84 : 112;
-    ctx.font = `400 ${numSize}px "Lilita One", sans-serif`;
+    ctx.font = `900 ${Math.round(layout.height * 0.125)}px ${UI_FONT}`;
+    ctx.fillStyle = '#000000';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    ctx.fillText(String(countdownValue), cx, cy);
 
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#0C4A6E';
-    ctx.lineJoin = 'round';
-    ctx.strokeText(String(countdownValue), 0, 0);
+    // "Reference note: C" with a small speaker icon
+    const label = `Reference note: ${midiToPitchClass(octave.rootMidi)}`;
+    const fs = Math.round(layout.height * 0.0156);
+    ctx.font = `600 ${fs}px ${UI_FONT}`;
+    ctx.fillStyle = '#6B7280';
+    const ly = layout.height * 0.406;
+    const textW = ctx.measureText(label).width;
+    const iconW = fs * 1.2;
+    const startX = cx - (textW + iconW + 6) / 2;
+    ctx.textAlign = 'left';
+    ctx.fillText(label, startX, ly);
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillText(String(countdownValue), 0, 0);
-    ctx.restore();
-
-    // Reference pitch caption underneath
-    const refNote = midiToNoteName(octave.rootMidi);
-    const label = `Reference Pitch: ${refNote}`;
-    ctx.save();
-    ctx.font = `700 ${layout.compact ? 14 : 16}px "Varela Round", sans-serif`;
-    const w = ctx.measureText(label).width + 28;
-    const h = 34;
-    const py = cy + (layout.compact ? 64 : 84);
-
-    ctx.fillStyle = 'rgba(12, 74, 110, 0.85)';
-    this.roundRect(ctx, cx - w / 2, py - h / 2, w, h, 17);
+    const ix = startX + textW + 6;
+    ctx.beginPath();
+    ctx.moveTo(ix, ly - fs * 0.22);
+    ctx.lineTo(ix + fs * 0.3, ly - fs * 0.22);
+    ctx.lineTo(ix + fs * 0.62, ly - fs * 0.5);
+    ctx.lineTo(ix + fs * 0.62, ly + fs * 0.5);
+    ctx.lineTo(ix + fs * 0.3, ly + fs * 0.22);
+    ctx.lineTo(ix, ly + fs * 0.22);
+    ctx.closePath();
     ctx.fill();
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-    ctx.lineWidth = 2;
-    this.roundRect(ctx, cx - w / 2, py - h / 2, w, h, 17);
+    ctx.strokeStyle = '#6B7280';
+    ctx.lineWidth = Math.max(1.2, fs * 0.1);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(ix + fs * 0.62, ly, fs * 0.36, -0.9, 0.9);
     ctx.stroke();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, cx, py + 0.5);
     ctx.restore();
   }
 
   private drawScoreCounter(state: RenderContextState): void {
     const { ctx } = this;
-    const { layout, score } = state;
+    const { layout, score, scoreAge } = state;
 
-    const text = String(score);
+    const size = layout.compact ? 56 : 64;
+    const pauseSize = layout.compact ? 42 : 48;
+    const rightMargin = (layout.compact ? 14 : 20) + pauseSize + 10;
+    const x = layout.width - rightMargin - size;
+    const y = layout.compact ? 12 : 16;
+
+    // Teal tint that fades out right after a point
+    const flash = Math.max(0, 1 - scoreAge / 0.7);
+
     ctx.save();
-    const fontSize = layout.compact ? 28 : 34;
-    ctx.font = `400 ${fontSize}px "Lilita One", sans-serif`;
-    const textW = ctx.measureText(text).width;
-
-    const pillW = Math.max(layout.compact ? 58 : 70, textW + 30);
-    const pillH = layout.compact ? 42 : 48;
-    // Leave room for the pause button (same size as this pill) in the top-right corner.
-    const rightMargin = (layout.compact ? 14 : 20) + pillH + 10;
-    const topMargin = layout.compact ? 12 : 16;
-    const x = layout.width - rightMargin - pillW;
-    const y = topMargin;
-
-    // Clean frosted white backing for crisp readability over sky and clouds
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-    this.roundRect(ctx, x, y, pillW, pillH, 14);
+    ctx.fillStyle = 'rgba(205, 220, 235, 0.55)';
+    this.roundRect(ctx, x, y, size, size, 14);
     ctx.fill();
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(90, 190, 200, ${(0.55 * flash).toFixed(3)})`;
+      this.roundRect(ctx, x, y, size, size, 14);
+      ctx.fill();
+    }
 
-    ctx.strokeStyle = '#0369A1';
-    ctx.lineWidth = 2.5;
-    this.roundRect(ctx, x, y, pillW, pillH, 14);
-    ctx.stroke();
-
-    ctx.fillStyle = '#0C4A6E';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, x + pillW / 2, y + pillH / 2 + 1);
+    ctx.fillStyle = 'rgba(90, 110, 130, 0.9)';
+    ctx.font = `500 ${layout.compact ? 11 : 12}px ${UI_FONT}`;
+    ctx.fillText('Score', x + size / 2, y + size * 0.27);
+    ctx.fillStyle = '#111111';
+    ctx.font = `800 ${layout.compact ? 24 : 28}px ${UI_FONT}`;
+    ctx.fillText(String(score), x + size / 2, y + size * 0.65);
     ctx.restore();
 
     if (state.micLevel !== null) {
-      this.drawMicLevelBar(x - 10, y, pillH, state.micLevel);
+      this.drawMicLevelBar(x - 10, y, size, state.micLevel);
     }
   }
 
-  /** Tiny vertical mic level meter; its right edge sits at `rightX`, aligned with the score pill. */
+  /** "Level N" pill shown briefly after each level change. */
+  private drawLevelBanner(state: RenderContextState): void {
+    const { ctx } = this;
+    const { layout, levelAge, levelIndex } = state;
+    if (levelIndex === 0 || levelAge < 0 || levelAge > LEVEL_BANNER_SECONDS) return;
+
+    const fade = Math.min(1, levelAge / 0.15, (LEVEL_BANNER_SECONDS - levelAge) / 0.25);
+    const label = `Level ${levelIndex + 1}`;
+    const fs = Math.round(layout.height * 0.0312);
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, fade);
+    ctx.font = `800 ${fs}px ${UI_FONT}`;
+    const w = ctx.measureText(label).width + fs * 1.6;
+    const h = fs * 1.9;
+    const x = layout.width / 2 - w / 2;
+    const y = layout.height * 0.104 - h / 2;
+    ctx.fillStyle = 'rgba(205, 228, 232, 0.72)';
+    this.roundRect(ctx, x, y, w, h, h / 2);
+    ctx.fill();
+    ctx.fillStyle = '#111111';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, layout.width / 2, y + h / 2 + 1);
+    ctx.restore();
+  }
+
   private drawMicLevelBar(rightX: number, y: number, h: number, level: number): void {
     const { ctx } = this;
     const w = 8;

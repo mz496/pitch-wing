@@ -69,8 +69,10 @@ export interface Pipe {
   id: number;
   x: number;
   width: number;
-  targetSemitone: number; // 0..12 within selected octave
+  targetSemitone: number; // 0..11 within selected octave
+  gapHalf: number; // half of the opening height in px, fixed at spawn from the current level
   cleared: boolean;
+  clearedAt: number; // game time when cleared (for the green flash)
 }
 
 export interface Cloud {
@@ -123,6 +125,7 @@ export interface GamePublicState {
   score: number;
   highScore: number;
   lives: number;
+  level: number; // 1-based
   octaveId: string;
   countdownValue: number;
   currentNote: string;

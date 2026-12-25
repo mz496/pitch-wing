@@ -1,5 +1,7 @@
 import { loadState, registerAutoSave, saveState } from '@pillowfort/web-kit/platform';
 import { PitchDetector } from './pitchDetector';
+import { BIRD_SMOOTHING_RATE, snapTarget } from './birdControl';
+import { LEVELS, levelIndexForScore, NATURAL_SEMITONES, NOTE_COUNT, PIPE_INTERVAL_SEC } from './levels';
 import { computeLayout, GameRenderer, LayoutMetrics, semitoneToY, yToSemitone } from './renderer';
 import { SoundManager } from './sound';
 import {
@@ -19,6 +21,9 @@ import {
 export interface GameUiCallbacks {
   onStateChange(state: GamePublicState): void;
 }
+
+/** A pipe counts as cleared when its right edge is this many semitone-steps left of the bird. */
+const CLEAR_DISTANCE_STEPS = 0.95;
 
 export class PitchWingGame {
   private canvas: HTMLCanvasElement;
@@ -45,8 +50,12 @@ export class PitchWingGame {
   private pipes: Pipe[] = [];
   private clouds: Cloud[] = [];
   private nextPipeId = 1;
-  private lastPipeSemitone = 0;
-  private pipeSpawnAccum = 0;
+  private lastPipeSemitone = -1;
+  private spawnTimer = 0;
+  private levelIndex = 0;
+  private prevLevelIndex = 0;
+  private levelChangeAt = -99;
+  private lastScoreAt = -99;
 
   private rafId: number | null = null;
   private lastFrameMs = 0;
@@ -140,12 +149,14 @@ export class PitchWingGame {
   }
 
   private initClouds(): void {
+    // Static clouds, placed to match the reference layout.
+    const w = this.layout.width;
     this.clouds = [
-      { x: this.layout.width * 0.14, yFrac: 0.18, scale: 1.05, speed: 14, opacity: 0.88, variant: 0 },
-      { x: this.layout.width * 0.48, yFrac: 0.28, scale: 0.82, speed: 10, opacity: 0.78, variant: 1 },
-      { x: this.layout.width * 0.82, yFrac: 0.15, scale: 1.18, speed: 16, opacity: 0.9, variant: 0 },
-      { x: this.layout.width * 0.28, yFrac: 0.62, scale: 0.72, speed: 8, opacity: 0.58, variant: 1 },
-      { x: this.layout.width * 0.74, yFrac: 0.72, scale: 0.92, speed: 12, opacity: 0.65, variant: 0 },
+      { x: w * 0.18, yFrac: 0.2, scale: 1.0, speed: 0, opacity: 0.55, variant: 0 },
+      { x: w * 0.86, yFrac: 0.31, scale: 1.35, speed: 0, opacity: 0.55, variant: 1 },
+      { x: w * 0.34, yFrac: 0.558, scale: 0.85, speed: 0, opacity: 0.55, variant: 0 },
+      { x: w * 0.86, yFrac: 0.677, scale: 0.95, speed: 0, opacity: 0.55, variant: 1 },
+      { x: w * 0.14, yFrac: 0.833, scale: 1.3, speed: 0, opacity: 0.55, variant: 0 },
     ];
   }
 
@@ -244,8 +255,12 @@ export class PitchWingGame {
     // Reset run state immediately so Start CTA dismisses the title overlay cleanly on first tap
     this.score = 0;
     this.pipes = [];
-    this.pipeSpawnAccum = 0;
-    this.lastPipeSemitone = 0;
+    this.spawnTimer = 0;
+    this.lastPipeSemitone = -1;
+    this.levelIndex = 0;
+    this.prevLevelIndex = 0;
+    this.levelChangeAt = -99;
+    this.lastScoreAt = -99;
     this.countdownTimer = 3.0;
     this.lastCountdownBeat = 3;
     this.screen = 'countdown';
@@ -276,10 +291,9 @@ export class PitchWingGame {
   }
 
   public setPitchSemitone(semitone: number): void {
-    const clamped = Math.max(0, Math.min(12, semitone));
-    this.bird.targetSemitone = clamped;
+    this.bird.targetSemitone = Math.round(Math.max(0, Math.min(NOTE_COUNT - 1, semitone)));
     this.bird.singing = true;
-    this.currentNoteLabel = midiToNoteName(this.octave.rootMidi + Math.round(clamped));
+    this.currentNoteLabel = midiToNoteName(this.octave.rootMidi + this.bird.targetSemitone);
   }
 
   public getPublicState(): GamePublicState {
@@ -289,6 +303,7 @@ export class PitchWingGame {
       screen: this.screen,
       score: this.score,
       highScore: this.highScore,
+      level: this.levelIndex + 1,
       lives: this.screen === 'gameover' ? 0 : 1,
       octaveId: this.octave.id,
       countdownValue,
@@ -335,37 +350,30 @@ export class PitchWingGame {
     return null;
   }
 
-  private getPipeSpeed(): number {
-    // Constant comfortable scrolling rate, proportional to viewport so players always get ~3.2s per pipe
-    return Math.max(115, Math.min(185, this.layout.width * 0.22));
+  /** The bird sits on whole semitones; only jump to a new note once the voice is clearly closer to it. */
+  private snapBirdTarget(semitone: number): void {
+    const s = Math.max(0, Math.min(NOTE_COUNT - 1, semitone));
+    this.bird.targetSemitone = snapTarget(this.bird.targetSemitone, s);
   }
 
-  private getPipeSpacing(): number {
-    return Math.max(290, Math.min(440, this.layout.width * 0.62));
+  private getLevel() {
+    return LEVELS[this.levelIndex];
+  }
+
+  /** Pipe scroll speed in px/s for the current level. */
+  private getPipeSpeed(): number {
+    return this.getLevel().speedSteps * this.layout.semitoneStep;
   }
 
   private spawnPipe(xPos: number): void {
-    let targetSemi: number;
-    if (this.pipes.length === 0 && this.score === 0) {
-      // First pipe starts gently near the bottom third (root, 2nd, 3rd, or 4th)
-      const openers = [0, 2, 4, 5];
-      targetSemi = openers[Math.floor(Math.random() * openers.length)];
-    } else {
-      // Pick a musical semitone across 0..12 that differs from the previous pipe
-      // while avoiding extreme 11-12 semitone jumps right away
-      const maxJump = this.score < 3 ? 6 : 10;
-      const candidates: number[] = [];
-      for (let s = 0; s <= 12; s++) {
-        const diff = Math.abs(s - this.lastPipeSemitone);
-        if (diff >= 1 && diff <= maxJump) {
-          candidates.push(s);
-        }
-      }
-      targetSemi =
-        candidates.length > 0
-          ? candidates[Math.floor(Math.random() * candidates.length)]
-          : Math.floor(Math.random() * 13);
+    const level = this.getLevel();
+    const pool: number[] = [];
+    for (let n = 0; n < NOTE_COUNT; n++) {
+      if (n === this.lastPipeSemitone) continue;
+      if (!level.chromatic && !NATURAL_SEMITONES.includes(n)) continue;
+      pool.push(n);
     }
+    const targetSemi = pool[Math.floor(Math.random() * pool.length)];
 
     this.lastPipeSemitone = targetSemi;
     this.pipes.push({
@@ -373,7 +381,9 @@ export class PitchWingGame {
       x: xPos,
       width: this.layout.pipeWidth,
       targetSemitone: targetSemi,
+      gapHalf: (level.gapSteps * this.layout.semitoneStep) / 2,
       cleared: false,
+      clearedAt: -99,
     });
   }
 
@@ -406,11 +416,10 @@ export class PitchWingGame {
     if (!this.clickToDrag) {
       const reading = this.pitchDetector.detect(this.octave, this.time);
       if (reading) {
-        const clampedSemi = Math.max(0, Math.min(12, reading.semitone));
-        this.bird.targetSemitone = clampedSemi;
+        this.snapBirdTarget(reading.semitone);
         this.bird.singing = true;
         this.lastMicVoiceTime = this.time;
-        this.currentNoteLabel = midiToNoteName(this.octave.rootMidi + Math.round(clampedSemi));
+        this.currentNoteLabel = midiToNoteName(this.octave.rootMidi + this.bird.targetSemitone);
       } else if (this.time - this.lastMicVoiceTime > 0.25) {
         this.bird.singing = false;
       }
@@ -418,7 +427,7 @@ export class PitchWingGame {
 
     // Smooth bird vertical glide toward target semitone
     const prevY = this.bird.y;
-    const lerpRate = 1 - Math.exp(-12.5 * dt);
+    const lerpRate = 1 - Math.exp(-BIRD_SMOOTHING_RATE * dt);
     this.bird.semitone += (this.bird.targetSemitone - this.bird.semitone) * lerpRate;
     const idleBob = this.bird.singing ? 0 : Math.sin(this.time * 4.2) * 2.5;
     this.bird.y = semitoneToY(this.bird.semitone, this.layout) + idleBob;
@@ -439,8 +448,8 @@ export class PitchWingGame {
       if (this.countdownTimer <= 0) {
         this.screen = 'playing';
         this.countdownTimer = 0;
-        this.spawnPipe(this.layout.width + 60);
-        this.pipeSpawnAccum = 0;
+        this.spawnPipe(this.layout.width);
+        this.spawnTimer = PIPE_INTERVAL_SEC;
         this.emitState();
       }
       return;
@@ -448,12 +457,11 @@ export class PitchWingGame {
 
     // 5. Playing phase: scroll pipes, check collisions & clears
     const speed = this.getPipeSpeed();
-    const spacing = this.getPipeSpacing();
 
-    this.pipeSpawnAccum += speed * dt;
-    if (this.pipeSpawnAccum >= spacing) {
-      this.pipeSpawnAccum -= spacing;
-      this.spawnPipe(this.layout.width + 40);
+    this.spawnTimer -= dt;
+    if (this.spawnTimer <= 0) {
+      this.spawnTimer += PIPE_INTERVAL_SEC;
+      this.spawnPipe(this.layout.width);
     }
 
     let stateChanged = false;
@@ -463,8 +471,8 @@ export class PitchWingGame {
       pipe.x -= speed * dt;
 
       const gapCenterY = semitoneToY(pipe.targetSemitone, this.layout);
-      const gapTop = gapCenterY - this.layout.gapHalfHeight;
-      const gapBottom = gapCenterY + this.layout.gapHalfHeight;
+      const gapTop = gapCenterY - pipe.gapHalf;
+      const gapBottom = gapCenterY + pipe.gapHalf;
 
       // Circle vs top/bottom pipe AABB collision check
       const horizOverlap =
@@ -477,11 +485,18 @@ export class PitchWingGame {
         }
       }
 
-      // Clean pipe clear: bird center passes pipe right edge -> turn green & increment score by 1
-      // Per spec: no extra audio or visual flourishes on pipe clear
-      if (!pipe.cleared && this.bird.x - birdR > pipe.x + pipe.width) {
+      // Pipe clear: counted once its right edge is well behind the bird (measured from the reference).
+      if (!pipe.cleared && pipe.x + pipe.width < this.bird.x - CLEAR_DISTANCE_STEPS * this.layout.semitoneStep) {
         pipe.cleared = true;
+        pipe.clearedAt = this.time;
+        this.lastScoreAt = this.time;
         this.score += 1;
+        const newLevel = levelIndexForScore(this.score);
+        if (newLevel !== this.levelIndex) {
+          this.prevLevelIndex = this.levelIndex;
+          this.levelIndex = newLevel;
+          this.levelChangeAt = this.time;
+        }
         if (this.score > this.highScore) {
           this.highScore = this.score;
           this.persistState();
@@ -542,6 +557,10 @@ export class PitchWingGame {
       targetPipe: this.getNextTargetPipe(),
       showNoteRail: this.showNoteRail,
       time: this.time,
+      levelIndex: this.levelIndex,
+      prevLevelIndex: this.prevLevelIndex,
+      levelAge: this.time - this.levelChangeAt,
+      scoreAge: this.time - this.lastScoreAt,
       micLevel: this.clickToDrag ? null : this.pitchDetector.isActive() ? this.pitchDetector.getLevel() : null,
     });
   }
@@ -563,9 +582,9 @@ export class PitchWingGame {
     const rect = this.canvas.getBoundingClientRect();
     const localY = clientY - rect.top;
     const semi = yToSemitone(localY, this.layout);
-    this.bird.targetSemitone = semi;
+    this.bird.targetSemitone = Math.round(semi);
     this.bird.singing = true;
-    this.currentNoteLabel = midiToNoteName(this.octave.rootMidi + Math.round(semi));
+    this.currentNoteLabel = midiToNoteName(this.octave.rootMidi + this.bird.targetSemitone);
   }
 
   private bindInputs(): void {
